@@ -22,6 +22,71 @@
 
 ---
 
+## 🍎 iPhone / iPad 使用者請先讀這段
+
+**結論先講：iPhone 拿不到真正的 RSSI 數值。** 原因是一條完整的因果鏈：
+
+1. iOS 上所有瀏覽器都被迫使用 WebKit 引擎，而 Safari/WebKit 從未實作 Web Bluetooth。
+2. 唯一的解法是裝 **Bluefy – Web BLE Browser**，但 Bluefy 官方文件只宣稱支援
+   「Central 角色連線到遠端 GATT Server」，**沒有** 提供 `watchAdvertisements()` 或 RSSI。
+3. 而 Web Bluetooth 規範裡，RSSI **只能** 從 `advertisementreceived` 事件取得，
+   該事件必須靠 `watchAdvertisements()` 啟動。連 Chrome 都還把它放在實驗旗標後面。
+
+所以本專案為 iOS 另外做了 **引擎 B：GATT 連線品質雷達**。
+
+### 引擎 B 原理
+
+反覆對目標裝置嘗試 `gatt.connect()`，量測兩個可觀測量：
+
+| 觀測量 | 與距離的關係 |
+|---|---|
+| 連線成功率 | 越接近範圍邊緣，失敗率急遽上升 |
+| 連線建立延遲 | 鏈路品質差時，重傳增加，連線變慢 |
+
+合成公式：
+
+```js
+succEma  = 0.6·succEma + 0.4·(本次成功 ? 1 : 0)
+latScore = 成功 ? clamp(100 − (延遲 − 150) / 40, 5, 100) : 0   // 150ms→100 分
+分數      = succEma × latScore                                   // 0 ~ 100
+```
+
+再送進同一組量表、音效與走勢圖。
+
+### 引擎 B 的誠實限制
+
+- **不是 dBm**，是相對指標。介面會明確標示「非 dBm」。
+- 解析度比 RSSI 粗：擅長分辨「範圍內 / 範圍邊緣 / 收不到」，不擅長分辨「3 公尺 vs 5 公尺」。
+- 更新率低（每次探測約 0.5～2 秒），走位要更慢。
+- **只對可被連線的 BLE 配件有效**：耳機、Tag、手環、感測器。
+  目標若是另一支手機，它通常不接受陌生 GATT 連線，這招會失效。
+
+### iPhone 操作步驟
+
+| # | 動作 |
+|---|---|
+| 1 | App Store 搜尋 **Bluefy – Web BLE Browser**（PNN Soft，免費）→ 安裝 |
+| 2 | 首次開啟允許藍牙權限。誤按拒絕的話：設定 → 隱私權與安全性 → 藍牙 → 開啟 Bluefy |
+| 3 | 在 Bluefy 網址欄輸入本站網址（必須 https），建議加書籤 |
+| 4 | 先看頁面上的「**能力自檢**」表。`watchAdvertisements` 顯示 ✗ 就別按 RSSI 追蹤 |
+| 5 | 按紫色的「**iOS 連線品質雷達**」→ 選單挑目標 → 打開音效 |
+| 6 | 慢慢走，每步停 2～3 秒。分數上升就是方向對了 |
+
+> iOS 不支援 Vibration API，所以震動按鈕在 iPhone 上不會有反應，請靠音效。
+
+### 如果你要在 iPhone 上看到真正的 dBm
+
+Web 這條路走不通，但原生 App 可以。以下都免費、都直接列出周邊裝置的 RSSI：
+
+- **nRF Connect for Mobile**（Nordic Semiconductor 官方，功能最完整）
+- **LightBlue**
+- **BLE Scanner**
+
+缺點是沒有量表、沒有蓋格音效，要自己盯數字。
+**最理想的做法仍然是借一台 Android 開這個網頁跑引擎 A。**
+
+---
+
 ## ✨ 功能
 
 - **圖形化量表**：半圓儀表 + 指針 + 冷→熱漸層（藍 → 綠 → 黃 → 紅）
@@ -31,9 +96,11 @@
 - **趨勢判讀**：自動顯示「⬆️ 越來越近」/「⬇️ 走反了」
 - **蓋格計數器音效**：越近，滴答越急、音調越高（不用一直盯螢幕）
 - **震動回饋**：手機支援時，越近震越密
-- **兩種藍牙模式**
-  - `追蹤單一裝置`：`requestDevice()` + `watchAdvertisements()`
-  - `掃描全部裝置`：`requestLEScan()`，列出周邊所有廣播，點一下鎖定目標
+- **三種偵測引擎**
+  - `引擎 A-1 · RSSI 追蹤`：`requestDevice()` + `watchAdvertisements()`（Android / 桌機）
+  - `引擎 A-2 · 全域掃描`：`requestLEScan()`，列出周邊所有廣播，點一下鎖定目標
+  - `引擎 B · GATT 連線品質`：iOS / Bluefy 專用，用連線成功率與延遲取代 RSSI
+- **能力自檢表**：一眼看出這台裝置支援哪些 API，不用猜為什麼沒反應
 - **模擬模式**：沒有藍牙也能完整體驗（內建路徑損耗模型 + 雜訊）
 - **粗略距離估算**：可調 1 公尺基準值與環境衰減指數 n
 - **螢幕保持喚醒**：Wake Lock API，找東西時螢幕不會暗掉
@@ -102,7 +169,7 @@ d = 10 ^ ((TxPower@1m − RSSI) / (10 × n))
 | Windows / macOS / Linux Chrome / Edge | ✅ | 桌機也可當偵測器 |
 | iOS / iPadOS Safari | ❌ | Apple 未實作 Web Bluetooth |
 | iOS / iPadOS Chrome | ❌ | 同上（底層仍是 WebKit） |
-| iOS + **Bluefy – Web BLE Browser** | ✅ | App Store 安裝後貼上網址即可 |
+| iOS + **Bluefy** | ⚠️ 部分 | 只有 GATT，沒有 RSSI → 請用引擎 B（連線品質雷達） |
 | Firefox | ❌ | 未實作 |
 
 ### 需要開啟的實驗旗標（Chromium 系）
@@ -158,6 +225,10 @@ gh api -X POST repos/<帳號>/<repo>/pages -f 'source[branch]=main' -f 'source[p
 - [BluetoothDevice.watchAdvertisements() — MDN](https://developer.mozilla.org/en-US/docs/Web/API/BluetoothDevice/watchAdvertisements)
 - [Bluetooth.requestLEScan() — Chrome for Developers](https://developer.chrome.com/docs/capabilities/bluetooth)
 - [Screen Wake Lock API — MDN](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Wake_Lock_API)
+- [Bluefy – Web BLE Browser（App Store）](https://apps.apple.com/us/app/bluefy-web-ble-browser/id1492822055)
+- [Bluefy 支援範圍說明 — PNN Soft](https://pnnsoft.com/portfolio/detail/bluefy-web-bluetooth-api-solution-for-ios-devices)
+- [Web Bluetooth 實作狀態表 — WebBluetoothCG](https://github.com/WebBluetoothCG/web-bluetooth/blob/main/implementation-status.md)
+- [Web Bluetooth 支援度 — Can I use](https://caniuse.com/web-bluetooth)
 
 ## 授權
 
