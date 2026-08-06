@@ -10,9 +10,11 @@
 
 ## 🚀 立即使用
 
+### 👉 https://whocare-lab.github.io/ble-rssi-radar/
+
 | 方式 | 步驟 |
 |---|---|
-| **GitHub Pages（推薦）** | 開啟 `https://<你的帳號>.github.io/<repo 名稱>/` |
+| **GitHub Pages（推薦）** | 直接開上面的網址（HTTPS，符合 Web Bluetooth 要求） |
 | **本機檔案** | ⚠️ 直接雙擊 `index.html`（`file://`）**無法**使用藍牙，只能跑模擬模式 |
 | **本機 HTTPS/localhost** | `python3 -m http.server 8000` 後開 `http://localhost:8000` |
 
