@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BLE RSSI 雷達 — 藍牙訊號尋物器</title>
+<meta name="theme-color" content="#0a0e17">
+<style>
+  :root{
+    --bg:#0a0e17; --panel:#111826; --panel2:#0d1420;
+    --line:#1f2b3d; --txt:#e8eef7; --dim:#8b9ab0;
+    --cold:#2f6fed; --warm:#f0b429; --hot:#ff4d4d; --ok:#22c55e;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0}
+  body{
+    background:radial-gradient(1200px 700px at 50% -10%,#152036 0%,var(--bg) 60%);
+    color:var(--txt); min-height:100vh;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
+    padding:14px 14px calc(24px + env(safe-area-inset-bottom));
+    max-width:560px; margin:0 auto;
+  }
+  h1{font-size:17px;margin:0;letter-spacing:.5px}
+  header{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+  .logo{width:32px;height:32px;border-radius:9px;flex:0 0 auto;
+    background:linear-gradient(135deg,#2f6fed,#00d4ff);
+    display:grid;place-items:center;font-size:17px}
+  .sub{font-size:11px;color:var(--dim);margin-top:2px}
+  .card{background:linear-gradient(180deg,var(--panel),var(--panel2));
+    border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+
+  /* ---------- 量表 ---------- */
+  .gaugeWrap{position:relative;display:grid;place-items:center;padding:4px 0 0}
+  svg.gauge{width:100%;max-width:340px;height:auto;display:block}
+  .readout{position:absolute;top:52%;left:0;right:0;text-align:center;pointer-events:none}
+  #pct{font-family:var(--mono);font-size:58px;font-weight:700;line-height:1;
+    letter-spacing:-2px;font-variant-numeric:tabular-nums}
+  #pct small{font-size:22px;font-weight:600;letter-spacing:0;margin-left:2px}
+  #dbm{font-family:var(--mono);font-size:14px;color:var(--dim);margin-top:6px}
+  #verdict{margin-top:8px;font-size:16px;font-weight:700}
+  #dist{font-size:11px;color:var(--dim);margin-top:3px;font-family:var(--mono)}
+  .ticks{font-family:var(--mono);font-size:10px;fill:var(--dim)}
+
+  /* ---------- 走勢 ---------- */
+  canvas#spark{width:100%;height:74px;display:block;border-radius:10px;background:#0a1220}
+  .rowlbl{display:flex;justify-content:space-between;font-size:11px;color:var(--dim);margin:0 0 6px}
+
+  /* ---------- 按鈕 ---------- */
+  .btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  button{font:inherit;font-size:14px;font-weight:600;color:var(--txt);
+    background:#1a2436;border:1px solid var(--line);border-radius:12px;
+    padding:13px 10px;cursor:pointer;transition:.15s;width:100%}
+  button:active{transform:scale(.975)}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button.primary{background:linear-gradient(135deg,#2f6fed,#1d4ed8);border-color:#3b82f6}
+  button.wide{grid-column:1/-1}
+  button.ghost{background:transparent}
+  button.on{background:linear-gradient(135deg,#166534,#22c55e);border-color:#22c55e}
+
+  /* ---------- 裝置清單 ---------- */
+  #list{display:none;margin-top:4px}
+  .dev{display:flex;align-items:center;gap:10px;padding:10px 8px;
+    border-bottom:1px solid var(--line);cursor:pointer}
+  .dev:last-child{border-bottom:0}
+  .dev .nm{flex:1;min-width:0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .dev .nm i{display:block;font-size:10px;color:var(--dim);font-style:normal;font-family:var(--mono)}
+  .bar{width:64px;height:6px;border-radius:3px;background:#1f2b3d;overflow:hidden;flex:0 0 auto}
+  .bar>span{display:block;height:100%;border-radius:3px}
+  .dv{font-family:var(--mono);font-size:12px;width:56px;text-align:right;flex:0 0 auto}
+
+  /* ---------- 狀態/log ---------- */
+  #status{font-size:12px;color:var(--dim);padding:2px 2px 10px;line-height:1.5}
+  #status b{color:var(--txt)}
+  details{font-size:12px;color:var(--dim)}
+  details summary{cursor:pointer;padding:6px 0;color:var(--txt);font-weight:600;font-size:13px}
+  #log{font-family:var(--mono);font-size:10.5px;line-height:1.6;max-height:150px;
+    overflow:auto;background:#0a1220;border-radius:8px;padding:8px;margin-top:6px;white-space:pre-wrap}
+  .tip{font-size:11.5px;line-height:1.7;color:var(--dim)}
+  .tip code{background:#0a1220;padding:1px 5px;border-radius:4px;color:#7dd3fc;
+    font-family:var(--mono);font-size:10.5px;word-break:break-all}
+  .warn{border-color:#7c2d12;background:linear-gradient(180deg,#1d1206,#140c04)}
+  .warn .tip{color:#fdba74}
+  .sliders label{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--dim);margin:8px 0}
+  .sliders input[type=range]{flex:1;accent-color:#3b82f6}
+  .sliders span{font-family:var(--mono);font-size:11px;width:60px;text-align:right;color:var(--txt)}
+  footer{text-align:center;font-size:10.5px;color:#54637a;margin-top:6px;line-height:1.8}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">📡</div>
+  <div>
+    <h1>BLE RSSI 雷達</h1>
+    <div class="sub">用藍牙訊號強度找回你的裝置 · −100～−30 dBm ⇢ 0～100%</div>
+  </div>
+</header>
+
+<div id="httpsWarn" class="card warn" style="display:none">
+  <div class="tip"><b>⚠️ 非安全來源</b><br>Web Bluetooth 只能在 <code>https://</code> 或 <code>localhost</code> 執行。請改用 GitHub Pages 之類的 HTTPS 網址開啟。</div>
+</div>
+<div id="unsupWarn" class="card warn" style="display:none">
+  <div class="tip"><b>⚠️ 這個瀏覽器不支援 Web Bluetooth</b><br>
+  Android / Windows / macOS 請用 <b>Chrome 或 Edge</b>；iPhone / iPad 請用 <b>Bluefy</b> 瀏覽器。<br>
+  你仍然可以按下方「模擬模式」看完整效果。</div>
+</div>
+
+<!-- 量表 -->
+<div class="card">
+  <div class="gaugeWrap">
+    <svg class="gauge" viewBox="0 0 300 190" aria-label="訊號強度量表">
+      <defs>
+        <linearGradient id="g" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%"  stop-color="#2f6fed"/>
+          <stop offset="45%" stop-color="#22c55e"/>
+          <stop offset="75%" stop-color="#f0b429"/>
+          <stop offset="100%" stop-color="#ff4d4d"/>
+        </linearGradient>
+        <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+          <feGaussianBlur stdDeviation="5" result="b"/>
+          <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+        </filter>
+      </defs>
+      <!-- 底軌 -->
+      <path d="M30 165 A120 120 0 0 1 270 165" fill="none" stroke="#1b2537" stroke-width="20" stroke-linecap="round"/>
+      <!-- 彩色軌（低透明度導引） -->
+      <path d="M30 165 A120 120 0 0 1 270 165" fill="none" stroke="url(#g)" stroke-width="20" stroke-linecap="round" opacity=".16"/>
+      <!-- 實際值 -->
+      <path id="arc" d="M30 165 A120 120 0 0 1 270 165" fill="none" stroke="url(#g)" stroke-width="20"
+            stroke-linecap="round" filter="url(#glow)"
+            stroke-dasharray="377 377" stroke-dashoffset="377"/>
+      <!-- 峰值記憶標記 -->
+      <g id="peakG" opacity="0"><line id="peak" x1="150" y1="45" x2="150" y2="25" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".85"/></g>
+      <!-- 指針（內側三角，避免壓到中央數字） -->
+      <g id="needleG" transform="rotate(-90 150 165)">
+        <polygon points="150,60 144,86 156,86" fill="#e8eef7"/>
+      </g>
+      <text class="ticks" x="24" y="185">−100</text>
+      <text class="ticks" x="132" y="18">−65 dBm</text>
+      <text class="ticks" x="252" y="185">−30</text>
+    </svg>
+    <div class="readout">
+      <div id="pct">—<small>%</small></div>
+      <div id="dbm">等待訊號…</div>
+      <div id="verdict">按下「選擇裝置」開始</div>
+      <div id="dist">估算距離 —</div>
+    </div>
+  </div>
+</div>
+
+<!-- 走勢圖 -->
+<div class="card">
+  <div class="rowlbl"><span>近 60 秒走勢（往右上爬 = 越接近）</span><span id="rate">— 次/秒</span></div>
+  <canvas id="spark" width="700" height="150"></canvas>
+</div>
+
+<!-- 控制 -->
+<div class="card">
+  <div id="status">狀態：<b>待機</b></div>
+  <div class="btns">
+    <button id="bPick" class="primary wide">🔍 選擇裝置並開始追蹤</button>
+    <button id="bScan">📻 掃描全部裝置</button>
+    <button id="bSim">🧪 模擬模式</button>
+    <button id="bSound" class="ghost">🔊 音效 關</button>
+    <button id="bVib" class="ghost">📳 震動 關</button>
+    <button id="bReset" class="ghost wide">↺ 歸零峰值 / 停止</button>
+  </div>
+  <div id="list"></div>
+</div>
+
+<!-- 參數 -->
+<div class="card sliders">
+  <details>
+    <summary>⚙️ 進階參數</summary>
+    <label>平滑度 <input type="range" id="sSmooth" min="0" max="95" value="70"><span id="vSmooth">0.70</span></label>
+    <label>1 公尺基準 <input type="range" id="sTx" min="-80" max="-40" value="-59"><span id="vTx">−59 dBm</span></label>
+    <label>環境衰減 n <input type="range" id="sN" min="15" max="40" value="20"><span id="vN">2.0</span></label>
+    <div class="tip" style="margin-top:8px">
+      距離為粗略估算：<code>d = 10^((Tx − RSSI) / (10n))</code>。金屬櫃、人體、隔牆都會讓數字失真，
+      請把它當「越熱越近」的指引，不要當尺。
+    </div>
+  </details>
+</div>
+
+<!-- 使用說明 -->
+<div class="card">
+  <details>
+    <summary>📖 怎麼用它把手機找出來</summary>
+    <div class="tip">
+      1. 用 <b>另一台</b> 裝置（電腦 / 平板 / 同事手機）開這個網頁。<br>
+      2. 讓遺失的手機保持藍牙開啟且處於可被發現狀態（或戴著的耳機、AirTag、智慧手錶等會持續廣播的配件）。<br>
+      3. 按「選擇裝置並開始追蹤」→ 挑到目標 → 開啟音效。<br>
+      4. 拿著裝置<b>慢慢走</b>，每步停 2～3 秒等數字穩定。往數字變大的方向走，聲音會越急促。<br>
+      5. 到 80% 以上時把裝置貼著地面、抽屜、包包做小範圍掃描，數字最高點就是它。<br><br>
+      <b>訣竅：</b>用身體背對疑似方向當屏蔽，訊號明顯掉下來的那一側，就是它所在的方向。
+    </div>
+  </details>
+</div>
+
+<div class="card">
+  <details>
+    <summary>🧩 瀏覽器支援與必要設定</summary>
+    <div class="tip">
+      • <b>Android Chrome / Edge</b>：可用。若「追蹤」拿不到 RSSI，請開啟
+      <code>chrome://flags/#enable-experimental-web-platform-features</code> 後重啟。<br>
+      • <b>掃描全部裝置</b>（requestLEScan）需要
+      <code>chrome://flags/#enable-web-bluetooth-new-permissions-backend</code> 與上面那個實驗旗標。<br>
+      • <b>Windows / macOS / Linux Chrome</b>：可用（同上旗標）。<br>
+      • <b>iOS / iPadOS</b>：Safari 與 iOS 版 Chrome <b>都不支援</b> Web Bluetooth，請安裝
+      <b>Bluefy – Web BLE Browser</b> 再開此網址。<br>
+      • 必須是 <code>https://</code>（GitHub Pages 可）或 <code>localhost</code>。<br>
+      • Android 需允許「位置」權限，藍牙掃描才會回傳結果。
+    </div>
+  </details>
+</div>
+
+<div class="card">
+  <details>
+    <summary>🐞 即時記錄</summary>
+    <div id="log">— 尚無記錄 —</div>
+  </details>
+</div>
+
+<footer>單檔 · 無後端 · 無追蹤 · 所有運算都在你的瀏覽器內<br>MIT License</footer>
+
+<script>
+"use strict";
+/* ============================================================
+   BLE RSSI 雷達 — 單檔實作
+   RSSI(dBm) → 靠近程度(%)：線性映射 −100 dBm = 0%，−30 dBm = 100%
+   ============================================================ */
+const RSSI_MIN = -100, RSSI_MAX = -30;
+const toPct = r => Math.max(0, Math.min(100, (r - RSSI_MIN) / (RSSI_MAX - RSSI_MIN) * 100));
+
+const $ = id => document.getElementById(id);
+const ARC_LEN = 377;                       // 半圓 r=120 的弧長 ≈ π*120
+const state = {
+  ema: null, peak: -999, last: null, lastAt: 0,
+  hist: [],                                // {t, rssi}
+  smooth: 0.70, tx: -59, n: 2.0,
+  sound: false, vib: false,
+  mode: null,                              // 'track' | 'scan' | 'sim'
+  device: null, scan: null, sim: null, vibTimer: 0,
+  pkts: [], devices: new Map()
+};
+
+/* ---------- log ---------- */
+function log(msg){
+  const el = $('log');
+  const t = new Date().toLocaleTimeString('zh-TW',{hour12:false});
+  if(el.textContent.startsWith('—')) el.textContent = '';
+  el.textContent = `[${t}] ${msg}\n` + el.textContent;
+  if(el.textContent.length > 6000) el.textContent = el.textContent.slice(0,6000);
+}
+function setStatus(html){ $('status').innerHTML = '狀態：' + html; }
+
+/* ---------- 環境檢查 ---------- */
+const secure = window.isSecureContext;
+const hasBT  = !!(navigator.bluetooth);
+if(!secure) $('httpsWarn').style.display = 'block';
+if(!hasBT)  $('unsupWarn').style.display = 'block';
+if(!hasBT || !secure){ $('bPick').disabled = true; $('bScan').disabled = true; }
+
+/* ============================================================
+   量表繪製
+   ============================================================ */
+function paint(rssi){
+  const pct = toPct(rssi);
+  $('arc').style.strokeDashoffset = String(ARC_LEN * (1 - pct/100));
+  $('needleG').setAttribute('transform', `rotate(${-90 + pct*1.8} 150 165)`);
+
+  $('pct').innerHTML = Math.round(pct) + '<small>%</small>';
+  $('dbm').textContent = `${rssi.toFixed(1)} dBm　·　峰值 ${state.peak > -999 ? state.peak.toFixed(0)+' dBm' : '—'}`;
+
+  // 峰值標記
+  if(state.peak > -999){
+    const a = (-90 + toPct(state.peak)*1.8) * Math.PI/180;
+    const R1 = 106, R2 = 136, cx = 150, cy = 165;
+    const ux = Math.sin(a), uy = -Math.cos(a);
+    const p = $('peak');
+    p.setAttribute('x1', cx + ux*R1); p.setAttribute('y1', cy + uy*R1);
+    p.setAttribute('x2', cx + ux*R2); p.setAttribute('y2', cy + uy*R2);
+    $('peakG').setAttribute('opacity','1');
+  }
+
+  // 文字判讀
+  let label, color;
+  if(pct >= 88){ label='🔥 就在手邊！低頭找'; color='var(--hot)'; }
+  else if(pct >= 70){ label='🔥 非常接近（約 1 步內）'; color='var(--hot)'; }
+  else if(pct >= 50){ label='🌡 熱區 — 繼續往這方向'; color='var(--warm)'; }
+  else if(pct >= 30){ label='🙂 有訊號，方向大致對'; color='var(--ok)'; }
+  else if(pct >= 12){ label='🧊 很遠，換個方向試試'; color='var(--cold)'; }
+  else { label='❄️ 幾乎收不到'; color='var(--cold)'; }
+
+  // 趨勢
+  const h = state.hist;
+  if(h.length >= 6){
+    const recent = h.slice(-4).reduce((s,x)=>s+x.rssi,0)/4;
+    const older  = h.slice(-10,-6);
+    if(older.length){
+      const o = older.reduce((s,x)=>s+x.rssi,0)/older.length;
+      if(recent - o > 2.5) label = '⬆️ 越來越近　' + label;
+      else if(o - recent > 2.5) label = '⬇️ 走反了　' + label;
+    }
+  }
+  const v = $('verdict'); v.textContent = label; v.style.color = color;
+
+  const d = Math.pow(10, (state.tx - rssi) / (10 * state.n));
+  $('dist').textContent = '估算距離 ≈ ' + (d < 1 ? (d*100).toFixed(0)+' cm' : d.toFixed(1)+' m');
+}
+
+function paintIdle(){
+  $('arc').style.strokeDashoffset = String(ARC_LEN);
+  $('needleG').setAttribute('transform','rotate(-90 150 165)');
+  $('pct').innerHTML = '—<small>%</small>';
+  $('dbm').textContent = '等待訊號…';
+  $('peakG').setAttribute('opacity','0');
+  $('dist').textContent = '估算距離 —';
+}
+
+/* ============================================================
+   走勢圖
+   ============================================================ */
+const cv = $('spark'), cx2 = cv.getContext('2d');
+function resizeCv(){
+  const r = window.devicePixelRatio || 1;
+  cv.width = cv.clientWidth * r; cv.height = cv.clientHeight * r;
+  cx2.setTransform(r,0,0,r,0,0);
+}
+addEventListener('resize', resizeCv); resizeCv();
+
+function drawSpark(){
+  const W = cv.clientWidth, H = cv.clientHeight;
+  cx2.clearRect(0,0,W,H);
+  // 格線
+  cx2.strokeStyle = 'rgba(255,255,255,.06)'; cx2.lineWidth = 1;
+  for(let i=1;i<4;i++){ const y = H*i/4; cx2.beginPath(); cx2.moveTo(0,y); cx2.lineTo(W,y); cx2.stroke(); }
+
+  const now = Date.now(), WIN = 60000;
+  const pts = state.hist.filter(p => now - p.t <= WIN);
+  if(pts.length < 2) return;
+  const X = t => W * (1 - (now - t)/WIN);
+  const Y = r => H - (toPct(r)/100) * (H-6) - 3;
+
+  // 面積
+  const grad = cx2.createLinearGradient(0,0,0,H);
+  grad.addColorStop(0,'rgba(59,130,246,.45)'); grad.addColorStop(1,'rgba(59,130,246,0)');
+  cx2.beginPath(); cx2.moveTo(X(pts[0].t), H);
+  pts.forEach(p => cx2.lineTo(X(p.t), Y(p.rssi)));
+  cx2.lineTo(X(pts[pts.length-1].t), H); cx2.closePath();
+  cx2.fillStyle = grad; cx2.fill();
+  // 線
+  cx2.beginPath(); pts.forEach((p,i) => i ? cx2.lineTo(X(p.t),Y(p.rssi)) : cx2.moveTo(X(p.t),Y(p.rssi)));
+  cx2.strokeStyle = '#7dd3fc'; cx2.lineWidth = 2; cx2.lineJoin='round'; cx2.stroke();
+  // 最新點
+  const l = pts[pts.length-1];
+  cx2.beginPath(); cx2.arc(X(l.t), Y(l.rssi), 3.5, 0, 7); cx2.fillStyle='#fff'; cx2.fill();
+}
+setInterval(drawSpark, 250);
+
+/* ============================================================
+   音效（蓋格計數器式滴答，越近越急）
+   ============================================================ */
+let AC = null, beepTimer = 0;
+function ensureAC(){
+  if(!AC) AC = new (window.AudioContext || window.webkitAudioContext)();
+  if(AC.state === 'suspended') AC.resume();
+  return AC;
+}
+function click(pct){
+  const ac = ensureAC(), t = ac.currentTime;
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = 'square';
+  o.frequency.value = 420 + pct * 12;          // 越近音越高
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.22, t + 0.004);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
+  o.connect(g).connect(ac.destination);
+  o.start(t); o.stop(t + 0.09);
+}
+function feedbackLoop(){
+  clearTimeout(beepTimer);
+  if(!state.sound || state.ema === null){ return; }
+  const pct = toPct(state.ema);
+  click(pct);
+  const interval = 900 - pct * 8;              // 100% → 100ms，0% → 900ms
+  beepTimer = setTimeout(feedbackLoop, Math.max(90, interval));
+}
+function vibPulse(){
+  clearTimeout(state.vibTimer);
+  if(!state.vib || state.ema === null || !navigator.vibrate) return;
+  const pct = toPct(state.ema);
+  navigator.vibrate(Math.round(12 + pct/4));
+  state.vibTimer = setTimeout(vibPulse, Math.max(160, 1400 - pct*11));
+}
+
+/* ============================================================
+   接收樣本
+   ============================================================ */
+function feed(rssi){
+  if(typeof rssi !== 'number' || !isFinite(rssi)) return;
+  const a = state.smooth;
+  state.ema = state.ema === null ? rssi : a * state.ema + (1-a) * rssi;
+  if(rssi > state.peak) state.peak = rssi;
+  const now = Date.now();
+  state.hist.push({t: now, rssi: state.ema});
+  if(state.hist.length > 3000) state.hist.splice(0, 1000);
+  state.pkts.push(now);
+  state.last = rssi; state.lastAt = now;
+  paint(state.ema);
+}
+setInterval(() => {                                  // 封包率 + 斷訊偵測
+  const now = Date.now();
+  state.pkts = state.pkts.filter(t => now - t < 3000);
+  $('rate').textContent = (state.pkts.length/3).toFixed(1) + ' 次/秒';
+  if(state.mode && state.lastAt && now - state.lastAt > 8000){
+    $('verdict').textContent = '⏸ 8 秒沒收到廣播（可能超出範圍或已休眠）';
+    $('verdict').style.color = 'var(--dim)';
+  }
+}, 1000);
+
+/* ============================================================
+   模式 1：追蹤單一裝置
+   ============================================================ */
+$('bPick').onclick = async () => {
+  try{
+    stopAll();
+    setStatus('<b>正在請求裝置…</b>');
+    const dev = await navigator.bluetooth.requestDevice({
+      acceptAllDevices: true, optionalServices: []
+    });
+    state.device = dev; state.mode = 'track';
+    setStatus(`追蹤中 → <b>${dev.name || '(無名稱)'}</b>　<span style="font-family:var(--mono)">${dev.id.slice(0,10)}…</span>`);
+    log('已選擇：' + (dev.name || dev.id));
+
+    dev.addEventListener('advertisementreceived', e => feed(e.rssi));
+    dev.addEventListener('gattserverdisconnected', () => log('GATT 斷線'));
+
+    if(!dev.watchAdvertisements){
+      throw new Error('此瀏覽器沒有 watchAdvertisements()，請開啟 chrome://flags/#enable-experimental-web-platform-features');
+    }
+    await dev.watchAdvertisements();
+    log('watchAdvertisements 已啟動，等待廣播…');
+    if(state.sound) feedbackLoop();
+    if(state.vib) vibPulse();
+  }catch(err){
+    log('✗ ' + err.message);
+    setStatus('<b style="color:var(--hot)">失敗</b> — ' + err.message);
+  }
+};
+
+/* ============================================================
+   模式 2：掃描全部裝置（requestLEScan，需實驗旗標）
+   ============================================================ */
+$('bScan').onclick = async () => {
+  try{
+    stopAll();
+    if(!navigator.bluetooth.requestLEScan){
+      throw new Error('不支援 requestLEScan()，請開啟 chrome://flags/#enable-experimental-web-platform-features 與 #enable-web-bluetooth-new-permissions-backend');
+    }
+    setStatus('<b>正在啟動掃描…</b>');
+    state.scan = await navigator.bluetooth.requestLEScan({ acceptAllAdvertisements: true, keepRepeatedDevices: true });
+    state.mode = 'scan';
+    $('list').style.display = 'block';
+    setStatus('<b>全域掃描中</b> — 點清單任一列鎖定為主目標');
+    log('LE Scan 已啟動');
+    navigator.bluetooth.addEventListener('advertisementreceived', onAdv);
+  }catch(err){
+    log('✗ ' + err.message);
+    setStatus('<b style="color:var(--hot)">失敗</b> — ' + err.message);
+  }
+};
+
+let focusId = null;
+function onAdv(e){
+  const id = e.device.id;
+  const prev = state.devices.get(id);
+  const ema = prev ? prev.ema*0.6 + e.rssi*0.4 : e.rssi;
+  state.devices.set(id, { id, name: e.device.name || e.name || '(無名稱)', ema, rssi: e.rssi, t: Date.now() });
+  if(focusId === null) focusId = id;              // 預設鎖第一個
+  if(id === focusId) feed(e.rssi);
+  renderList();
+}
+
+let lastRender = 0;
+function renderList(){
+  if(Date.now() - lastRender < 400) return; lastRender = Date.now();
+  const now = Date.now();
+  const arr = [...state.devices.values()].filter(d => now - d.t < 20000)
+              .sort((a,b) => b.ema - a.ema).slice(0, 25);
+  $('list').innerHTML = arr.map(d => {
+    const p = toPct(d.ema);
+    const c = p>=70 ? 'var(--hot)' : p>=45 ? 'var(--warm)' : p>=25 ? 'var(--ok)' : 'var(--cold)';
+    const sel = d.id === focusId ? 'background:rgba(59,130,246,.14);border-radius:8px' : '';
+    return `<div class="dev" data-id="${d.id}" style="${sel}">
+      <div class="nm">${d.id===focusId?'🎯 ':''}${esc(d.name)}<i>${d.id.slice(0,16)}</i></div>
+      <div class="bar"><span style="width:${p.toFixed(0)}%;background:${c}"></span></div>
+      <div class="dv" style="color:${c}">${d.ema.toFixed(0)}<span style="color:var(--dim);font-size:9px"> dBm</span></div>
+    </div>`;
+  }).join('') || '<div class="tip" style="padding:8px">尚未收到任何廣播…（Android 需開啟位置權限）</div>';
+  [...$('list').children].forEach(el => el.onclick = () => {
+    if(!el.dataset.id) return;
+    focusId = el.dataset.id; state.ema = null; state.peak = -999; state.hist = [];
+    log('鎖定目標：' + focusId.slice(0,16));
+    renderList();
+  });
+}
+const esc = s => String(s).replace(/[<>&"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
+
+/* ============================================================
+   模式 3：模擬（沒有藍牙也能看效果）
+   ============================================================ */
+$('bSim').onclick = () => {
+  if(state.mode === 'sim'){ stopAll(); setStatus('<b>待機</b>'); return; }
+  stopAll();
+  state.mode = 'sim'; $('bSim').classList.add('on');
+  setStatus('<b>模擬模式</b> — 假裝你正在房間裡走動找手機');
+  log('模擬模式啟動');
+  let d = 12, dir = -1;                        // 公尺
+  state.sim = setInterval(() => {
+    if(Math.random() < 0.05) dir *= -1;
+    d = Math.max(0.2, Math.min(20, d + dir*(0.15 + Math.random()*0.5)));
+    const ideal = state.tx - 10*state.n*Math.log10(d);
+    feed(ideal + (Math.random()-0.5)*6);       // 加雜訊
+  }, 300);
+  if(state.sound) feedbackLoop();
+  if(state.vib) vibPulse();
+};
+
+/* ============================================================
+   停止 / 歸零
+   ============================================================ */
+function stopAll(){
+  if(state.sim){ clearInterval(state.sim); state.sim = null; }
+  $('bSim').classList.remove('on');
+  if(state.scan){ try{ state.scan.stop(); }catch(_){} state.scan = null;
+    navigator.bluetooth.removeEventListener('advertisementreceived', onAdv); }
+  if(state.device){ try{ state.device.unwatchAdvertisements?.(); }catch(_){} state.device = null; }
+  clearTimeout(beepTimer); clearTimeout(state.vibTimer);
+  state.mode = null; state.devices.clear(); focusId = null;
+  $('list').style.display = 'none'; $('list').innerHTML = '';
+  state.ema = null; state.peak = -999; state.hist = []; state.last = null; state.lastAt = 0;
+  paintIdle();
+}
+$('bReset').onclick = () => { stopAll(); setStatus('<b>待機</b>'); log('已停止並歸零'); };
+
+/* ---------- 音效 / 震動開關 ---------- */
+$('bSound').onclick = () => {
+  state.sound = !state.sound;
+  $('bSound').textContent = '🔊 音效 ' + (state.sound ? '開' : '關');
+  $('bSound').classList.toggle('on', state.sound);
+  if(state.sound){ ensureAC(); feedbackLoop(); } else clearTimeout(beepTimer);
+};
+$('bVib').onclick = () => {
+  if(!navigator.vibrate){ log('此裝置不支援震動 API'); }
+  state.vib = !state.vib;
+  $('bVib').textContent = '📳 震動 ' + (state.vib ? '開' : '關');
+  $('bVib').classList.toggle('on', state.vib);
+  if(state.vib) vibPulse(); else { clearTimeout(state.vibTimer); navigator.vibrate?.(0); }
+};
+
+/* ---------- 參數滑桿 ---------- */
+$('sSmooth').oninput = e => { state.smooth = e.target.value/100; $('vSmooth').textContent = state.smooth.toFixed(2); };
+$('sTx').oninput     = e => { state.tx = +e.target.value; $('vTx').textContent = '−' + Math.abs(state.tx) + ' dBm'; if(state.ema!==null) paint(state.ema); };
+$('sN').oninput      = e => { state.n = e.target.value/10; $('vN').textContent = state.n.toFixed(1); if(state.ema!==null) paint(state.ema); };
+
+/* ---------- 螢幕保持喚醒 ---------- */
+(async () => { try{ if('wakeLock' in navigator) await navigator.wakeLock.request('screen'); }catch(_){} })();
+
+paintIdle();
+log('就緒。安全來源=' + secure + '，Web Bluetooth=' + hasBT);
+</script>
+</body>
+</html>
